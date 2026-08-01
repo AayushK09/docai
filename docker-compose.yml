@@ -1,0 +1,126 @@
+version: "3.9"
+
+# ─────────────────────────────────────────────────────────────────────────────
+# DocPortal – local development stack
+#
+# External services (no containers needed):
+#   • Supabase  →  cloud (supabase.com) or local CLI (supabase start)
+#
+# Local services started here:
+#   • PostgreSQL  – app database  (or point DATABASE_URL at Supabase Postgres)
+#   • ChromaDB    – vector store
+#   • Ollama      – local LLM + embeddings  (gemma3:4b + nomic-embed-text)
+#   • Backend     – FastAPI
+#   • Frontend    – Vite/Nginx
+# ─────────────────────────────────────────────────────────────────────────────
+
+services:
+  # ── PostgreSQL ──────────────────────────────────────────────────────────────
+  # You can skip this and use Supabase's managed Postgres instead.
+  # Just set DATABASE_URL to your Supabase connection string in .env.
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: docportal
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ── ChromaDB ────────────────────────────────────────────────────────────────
+  chromadb:
+    image: chromadb/chroma:0.5.0
+    restart: unless-stopped
+    ports:
+      - "8001:8000"
+    volumes:
+      - chroma_data:/chroma/chroma
+    environment:
+      - ANONYMIZED_TELEMETRY=false
+
+  # ── Ollama ──────────────────────────────────────────────────────────────────
+  # Runs the local LLM server. On first boot pull the required models:
+  #   docker exec -it docportal-ollama-1 ollama pull gemma3:4b
+  #   docker exec -it docportal-ollama-1 ollama pull nomic-embed-text
+  #
+  # GPU passthrough (NVIDIA):  uncomment the deploy section below.
+  ollama:
+    image: ollama/ollama:latest
+    restart: unless-stopped
+    ports:
+      - "11434:11434"
+    volumes:
+      - ollama_data:/root/.ollama
+    # ── GPU (optional) ──────────────────────────────────────────────────────
+    # deploy:
+    #   resources:
+    #     reservations:
+    #       devices:
+    #         - driver: nvidia
+    #           count: all
+    #           capabilities: [gpu]
+
+  # ── Pull models on startup ──────────────────────────────────────────────────
+  # Runs once, pulls both models, then exits.
+  ollama-init:
+    image: ollama/ollama:latest
+    depends_on:
+      - ollama
+    entrypoint: >
+      sh -c "
+        sleep 5 &&
+        OLLAMA_HOST=http://ollama:11434 ollama pull gemma3:4b &&
+        OLLAMA_HOST=http://ollama:11434 ollama pull nomic-embed-text &&
+        echo 'Models ready.'
+      "
+    environment:
+      - OLLAMA_HOST=http://ollama:11434
+
+  # ── Backend (FastAPI) ───────────────────────────────────────────────────────
+  backend:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.backend
+    restart: unless-stopped
+    ports:
+      - "8000:8000"
+    environment:
+      DATABASE_URL: postgresql+asyncpg://postgres:postgres@postgres:5432/docportal
+      CHROMA_HOST: chromadb
+      CHROMA_PORT: 8000
+      OLLAMA_BASE_URL: http://ollama:11434
+    env_file:
+      - .env
+    depends_on:
+      postgres:
+        condition: service_healthy
+      chromadb:
+        condition: service_started
+      ollama:
+        condition: service_started
+    volumes:
+      - ./backend:/app/backend # live-reload in dev
+
+  # ── Frontend (Nginx) ────────────────────────────────────────────────────────
+  frontend:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.frontend
+    restart: unless-stopped
+    ports:
+      - "80:80"
+    depends_on:
+      - backend
+
+volumes:
+  postgres_data:
+  chroma_data:
+  ollama_data:
