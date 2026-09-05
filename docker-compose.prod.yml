@@ -1,0 +1,93 @@
+# ─────────────────────────────────────────────────────────────────────────────
+# DocPortal – production stack (pulls images from Docker Hub)
+#
+# Usage:
+#   1. Copy .env.example → .env and fill in your Supabase credentials
+#   2. docker compose -f docker-compose.prod.yml up -d
+#
+# Replace DOCKERHUB_USERNAME with the actual Docker Hub username.
+# ─────────────────────────────────────────────────────────────────────────────
+
+x-dockerhub-user: &hub aayushdoe
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: docportal
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  chromadb:
+    image: chromadb/chroma:0.5.0
+    restart: unless-stopped
+    ports:
+      - "8001:8000"
+    volumes:
+      - chroma_data:/chroma/chroma
+    environment:
+      - ANONYMIZED_TELEMETRY=false
+
+  ollama:
+    image: ollama/ollama:latest
+    restart: unless-stopped
+    ports:
+      - "11434:11434"
+    volumes:
+      - ollama_data:/root/.ollama
+
+  ollama-init:
+    image: ollama/ollama:latest
+    depends_on:
+      - ollama
+    entrypoint: >
+      sh -c "
+        sleep 5 &&
+        OLLAMA_HOST=http://ollama:11434 ollama pull gemma3:4b &&
+        OLLAMA_HOST=http://ollama:11434 ollama pull nomic-embed-text &&
+        echo 'Models ready.'
+      "
+    environment:
+      - OLLAMA_HOST=http://ollama:11434
+
+  backend:
+    image: aayushdoe/docai-backend:latest
+    restart: unless-stopped
+    ports:
+      - "8000:8000"
+    environment:
+      CHROMA_HOST: chromadb
+      CHROMA_PORT: 8000
+      OLLAMA_BASE_URL: http://ollama:11434
+    env_file:
+      - .env
+    depends_on:
+      postgres:
+        condition: service_healthy
+      chromadb:
+        condition: service_started
+      ollama:
+        condition: service_started
+
+  frontend:
+    image: aayushdoe/docai-frontend:latest
+    restart: unless-stopped
+    ports:
+      - "80:80"
+    depends_on:
+      - backend
+
+volumes:
+  postgres_data:
+  chroma_data:
+  ollama_data:

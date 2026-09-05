@@ -1,7 +1,7 @@
-# DocPortal — AI Document Intelligence Portal
+# DocAI — AI Document Intelligence Portal
 
-> Upload PDF documents and chat with them using a fully local AI stack.  
-> **100% private** — your documents and queries never leave your machine.
+Upload PDF documents and chat with them using a fully local AI stack.  
+**100% private** — your documents and queries never leave your machine.
 
 ---
 
@@ -11,10 +11,10 @@
 | ------------ | ------------------------------------------------------------------ |
 | Frontend     | React 18, Vite, TypeScript, TailwindCSS, shadcn/ui, TanStack Query |
 | Backend      | FastAPI, Python 3.11, SQLAlchemy (async), Pydantic v2              |
-| LLM          | **Ollama → gemma3:4b** (local, no API key)                         |
-| Embeddings   | **Ollama → nomic-embed-text** (local, 768-dim)                     |
-| File Storage | **Supabase Storage** (private bucket, signed URLs)                 |
-| App Database | **Supabase PostgreSQL** (or local Postgres)                        |
+| LLM          | Ollama → `gemma3:4b` (local, no API key)                           |
+| Embeddings   | Ollama → `nomic-embed-text` (local, 768-dim)                       |
+| File Storage | Supabase Storage (private bucket, signed URLs)                     |
+| App Database | Supabase PostgreSQL                                                |
 | Vector Store | ChromaDB                                                           |
 | Auth         | JWT (HS256), bcrypt                                                |
 | Container    | Docker Compose                                                     |
@@ -46,7 +46,7 @@
 │   └── src/
 │       ├── components/    # UI components (shadcn/ui), layout, chat, docs
 │       ├── hooks/         # useDocuments, useChats, useToast
-│       ├── pages/         # Login, Register, Dashboard, Documents, Upload, Chat, Settings, Profile
+│       ├── pages/         # Login, Register, Dashboard, Documents, Upload, Chat
 │       ├── services/      # api.ts (axios), auth/document/chat services
 │       ├── store/         # Zustand auth store (persisted)
 │       └── types/         # Shared TypeScript interfaces
@@ -54,209 +54,217 @@
 │   ├── Dockerfile.backend
 │   ├── Dockerfile.frontend
 │   └── nginx.conf
-├── docker-compose.yml
-├── .env.example
-└── README.md
+├── docker-compose.yml       # Dev — builds images locally
+├── docker-compose.prod.yml  # Prod — pulls images from Docker Hub
+├── push.bat                 # Build & push images to Docker Hub (Windows)
+└── .env.example
 ```
 
 ---
 
 ## Prerequisites
 
-| Tool             | Purpose                                  | Install                                                       |
-| ---------------- | ---------------------------------------- | ------------------------------------------------------------- |
-| Docker Desktop   | Run all services                         | [docker.com](https://www.docker.com/products/docker-desktop/) |
-| Ollama           | Local LLM server (alternative to Docker) | [ollama.com](https://ollama.com)                              |
-| Node.js ≥ 20     | Frontend dev server                      | [nodejs.org](https://nodejs.org)                              |
-| Python 3.11      | Backend dev server                       | [python.org](https://python.org)                              |
-| Supabase account | Storage + Postgres                       | [supabase.com](https://supabase.com) — free tier is enough    |
+| Tool               | Purpose              | Install                                                       |
+| ------------------ | -------------------- | ------------------------------------------------------------- |
+| Docker Desktop     | Run all services     | [docker.com](https://www.docker.com/products/docker-desktop/) |
+| Supabase account   | Storage + Postgres   | [supabase.com](https://supabase.com) — free tier is enough    |
+| Ollama (no Docker) | Local LLM (optional) | [ollama.com](https://ollama.com)                              |
 
 ---
 
-## Supabase Setup
+## Supabase Setup (required — takes ~5 min)
 
-### 1 — Create a Supabase project
+### 1 — Create a project
 
 1. Go to [supabase.com](https://supabase.com) → **New Project**
-2. Choose a region close to you and set a strong database password
-3. Wait for provisioning (~2 min)
+2. Choose a region, set a strong database password, wait ~2 min
 
-### 2 — Get your API credentials
+### 2 — Get API credentials
 
-1. Go to **Settings → API** in your project dashboard
-2. Copy:
-   - **Project URL** → `SUPABASE_URL`
-   - **service_role** secret → `SUPABASE_SERVICE_ROLE_KEY` _(keep this server-side only)_
+Go to **Settings → API** and copy:
+
+- **Project URL** → `SUPABASE_URL`
+- **service_role** secret → `SUPABASE_SERVICE_ROLE_KEY`
 
 ### 3 — Get the database connection string
 
-1. Go to **Settings → Database → Connection string**
-2. Select **Transaction pooler** (port 6543) for best compatibility
-3. Replace `[YOUR-PASSWORD]` with your project password
-4. Use this as `DATABASE_URL` (prefix with `postgresql+asyncpg://`)
+Go to **Settings → Database → Connection string → Transaction pooler** (port 6543).  
+Replace `[YOUR-PASSWORD]` with your project password → use as `DATABASE_URL`.
 
 ### 4 — Create the Storage bucket
-
-ddvI9qGhJODNNDzb
-You can do this via the Supabase dashboard **or** via SQL.
-
-#### Option A — Dashboard
-
-1. Go to **Storage** in the left sidebar
-2. Click **New bucket**
-3. Name: `documents`
-4. Toggle **Public bucket** → **OFF** (must be private)
-5. Click **Create bucket**
-6. Go to **Policies** tab on the bucket and add a policy:
-   - **Allowed operations**: SELECT, INSERT, DELETE
-   - **Policy definition**: `(auth.role() = 'service_role')`  
-     _(The backend uses the service_role key, so this grants it full access)_
-
-#### Option B — SQL Editor
 
 Run this in **SQL Editor → New query**:
 
 ```sql
--- Create private bucket
 INSERT INTO storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
-VALUES (
-  'documents',
-  'documents',
-  false,
-  52428800,           -- 50 MB
-  ARRAY['application/pdf']
-)
+VALUES ('documents', 'documents', false, 52428800, ARRAY['application/pdf'])
 ON CONFLICT (id) DO NOTHING;
 
--- Allow service_role to upload, download and delete
 CREATE POLICY "Service role full access"
-ON storage.objects
-FOR ALL
-TO service_role
+ON storage.objects FOR ALL TO service_role
 USING (bucket_id = 'documents')
 WITH CHECK (bucket_id = 'documents');
 ```
 
-### 5 — Configure CORS for signed URLs (optional)
-
-If your frontend is on a custom domain, add it to **Settings → API → CORS allowed origins**.
-
 ---
 
-## Local Setup
+## Option A — Run via Docker Hub (easiest, no code needed)
 
-### 1 — Clone & configure environment
+> The maintainer has already built and pushed the images.  
+> You only need Docker Desktop + a Supabase account.
+
+### 1 — Get the files
+
+Download or copy these two files:
+
+- `docker-compose.prod.yml`
+- `.env.example`
+
+### 2 — Configure environment
 
 ```bash
-git clone <your-repo-url>
-cd "New folder"
-
-# Copy example env and fill in your values
 cp .env.example .env
 ```
 
-Open `.env` and set at minimum:
+Open `.env` and fill in:
 
 ```env
+DATABASE_URL=postgresql+asyncpg://postgres.[ref]:[password]@aws-0-[region].pooler.supabase.com:6543/postgres
 SUPABASE_URL=https://your-project-ref.supabase.co
 SUPABASE_SERVICE_ROLE_KEY=your-service-role-key
-DATABASE_URL=postgresql+asyncpg://postgres.[ref]:[pass]@aws-0-[region].pooler.supabase.com:6543/postgres
+JWT_SECRET=any-random-32-character-string
 ```
 
-Everything else has sensible defaults for local development.
-
----
-
-### 2 — Run with Docker Compose (recommended)
+### 3 — Start everything
 
 ```bash
-docker compose up -d
+docker compose -f docker-compose.prod.yml up -d
 ```
 
-This starts:
-
-- `postgres` — local Postgres on port 5432 (optional if using Supabase Postgres)
-- `chromadb` — vector store on port 8001
-- `ollama` — LLM server on port 11434
-- `ollama-init` — pulls `gemma3:4b` and `nomic-embed-text` automatically
-- `backend` — FastAPI on port 8000
-- `frontend` — Nginx serving the React app on port 80
-
-First boot takes a few minutes while the Ollama models download (~3 GB total).
-
-**Check model download progress:**
+First boot pulls Ollama models (~2.8 GB). Check progress:
 
 ```bash
-docker compose logs -f ollama-init
+docker compose -f docker-compose.prod.yml logs -f ollama-init
 ```
 
 **Open the app:** http://localhost
 
 ---
 
-### 3 — Run without Docker (development mode)
+## Option B — Run from source (development)
 
-#### Start Ollama
+### 1 — Clone & configure
 
 ```bash
-# macOS / Linux — install from ollama.com, then:
-ollama pull gemma3:4b
-ollama pull nomic-embed-text
-ollama serve          # runs on http://localhost:11434
-
-# Windows — download the installer from ollama.com
+git clone <repo-url>
+cd Docai
+cp .env.example .env
+# fill in .env as shown above
 ```
 
-#### Start ChromaDB
+### 2 — Start with Docker Compose
+
+```bash
+docker compose up -d
+```
+
+This builds the images locally and starts all services.
+
+### 3 — Or run without Docker
+
+**Ollama**
+
+```bash
+ollama pull gemma3:4b
+ollama pull nomic-embed-text
+ollama serve
+```
+
+**ChromaDB**
 
 ```bash
 pip install chromadb
 chroma run --host localhost --port 8001 --path ./chroma-data
 ```
 
-#### Start the backend
+**Backend**
 
 ```bash
 cd backend
 python -m venv .venv
-# Windows:
-.venv\Scripts\activate
-# macOS/Linux:
-source .venv/bin/activate
-
+.venv\Scripts\activate        # Windows
+# source .venv/bin/activate   # macOS/Linux
 pip install -r requirements.txt
 uvicorn backend.main:app --reload --port 8000
 ```
 
-The backend auto-creates all database tables on first run.
-
-#### Start the frontend
+**Frontend**
 
 ```bash
 cd frontend
 npm install
-npm run dev        # http://localhost:5173
+npm run dev   # http://localhost:5173
 ```
+
+---
+
+## Publishing Images to Docker Hub (for maintainers)
+
+Build and push both images in one command:
+
+```bat
+docker login
+push.bat aayushdoe
+```
+
+Images are pushed to:
+
+- `aayushdoe/docai-backend:latest`
+- `aayushdoe/docai-frontend:latest`
+
+Share `docker-compose.prod.yml` + `.env.example` — that's all recipients need.
 
 ---
 
 ## First Run Checklist
 
-- [ ] `.env` has `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY`
-- [ ] `.env` has `DATABASE_URL` pointing to Supabase Postgres
+- [ ] `.env` has `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `DATABASE_URL`, `JWT_SECRET`
 - [ ] Supabase `documents` bucket created (private)
-- [ ] Ollama is running with `gemma3:4b` and `nomic-embed-text` pulled
-- [ ] ChromaDB is running
-- [ ] Backend starts cleanly (`uvicorn` logs show `database_tables_ready`)
-- [ ] Register an account at http://localhost:5173/register
-- [ ] Upload a PDF, wait for status to turn **Ready**
+- [ ] Docker containers are running (`docker compose ps`)
+- [ ] Ollama models finished downloading (`ollama-init` logs show `Models ready.`)
+- [ ] Register at http://localhost/register
+- [ ] Upload a PDF, wait for status → **Ready**
 - [ ] Start a chat and ask a question
+
+---
+
+## Environment Variables
+
+| Variable                      | Required | Default                  | Description                                 |
+| ----------------------------- | -------- | ------------------------ | ------------------------------------------- |
+| `DATABASE_URL`                | ✅       | —                        | Supabase Postgres asyncpg connection string |
+| `SUPABASE_URL`                | ✅       | —                        | `https://<ref>.supabase.co`                 |
+| `SUPABASE_SERVICE_ROLE_KEY`   | ✅       | —                        | Service role secret (server-side only)      |
+| `JWT_SECRET`                  | ✅       | —                        | Random secret for signing JWTs              |
+| `SUPABASE_STORAGE_BUCKET`     |          | `documents`              | Bucket name                                 |
+| `SUPABASE_STORAGE_URL_EXPIRY` |          | `3600`                   | Signed URL TTL in seconds                   |
+| `OLLAMA_BASE_URL`             |          | `http://localhost:11434` | Ollama server URL                           |
+| `OLLAMA_LLM_MODEL`            |          | `gemma3:4b`              | Chat model                                  |
+| `OLLAMA_EMBED_MODEL`          |          | `nomic-embed-text`       | Embedding model                             |
+| `OLLAMA_TIMEOUT`              |          | `120`                    | Request timeout in seconds                  |
+| `CHROMA_HOST`                 |          | `localhost`              | ChromaDB host                               |
+| `CHROMA_PORT`                 |          | `8001`                   | ChromaDB port                               |
+| `MAX_FILE_SIZE_MB`            |          | `50`                     | Max PDF upload size                         |
+| `CHUNK_SIZE`                  |          | `900`                    | Tokens per chunk                            |
+| `CHUNK_OVERLAP`               |          | `150`                    | Token overlap between chunks                |
+| `TOP_K_CHUNKS`                |          | `5`                      | Chunks retrieved per query                  |
+| `CORS_ORIGINS`                |          | `http://localhost:5173`  | Comma-separated allowed origins             |
 
 ---
 
 ## API Reference
 
-All endpoints are prefixed `/api`. Interactive docs available at `http://localhost:8000/docs` in development.
+Interactive docs: http://localhost:8000/docs
 
 ### Auth
 
@@ -270,15 +278,15 @@ All endpoints are prefixed `/api`. Interactive docs available at `http://localho
 
 ### Documents
 
-| Method | Path                               | Description                    |
-| ------ | ---------------------------------- | ------------------------------ |
-| POST   | `/api/documents/upload`            | Upload PDF (multipart)         |
-| GET    | `/api/documents`                   | List all user documents        |
-| GET    | `/api/documents/{id}`              | Get single document            |
-| PATCH  | `/api/documents/{id}`              | Rename document                |
-| DELETE | `/api/documents/{id}`              | Delete document + S3 + vectors |
-| GET    | `/api/documents/{id}/download-url` | Get signed download URL        |
-| POST   | `/api/documents/{id}/process`      | Re-trigger processing          |
+| Method | Path                               | Description                         |
+| ------ | ---------------------------------- | ----------------------------------- |
+| POST   | `/api/documents/upload`            | Upload PDF (multipart)              |
+| GET    | `/api/documents`                   | List all user documents             |
+| GET    | `/api/documents/{id}`              | Get single document                 |
+| PATCH  | `/api/documents/{id}`              | Rename document                     |
+| DELETE | `/api/documents/{id}`              | Delete document + storage + vectors |
+| GET    | `/api/documents/{id}/download-url` | Get signed download URL             |
+| POST   | `/api/documents/{id}/process`      | Re-trigger processing               |
 
 ### Chat
 
@@ -289,7 +297,6 @@ All endpoints are prefixed `/api`. Interactive docs available at `http://localho
 | GET    | `/api/chat/{id}`                 | Get chat with messages       |
 | PATCH  | `/api/chat/{id}`                 | Rename chat                  |
 | DELETE | `/api/chat/{id}`                 | Delete chat                  |
-| GET    | `/api/chat/{id}/messages`        | List messages                |
 | POST   | `/api/chat/{id}/messages`        | Send message (blocking)      |
 | POST   | `/api/chat/{id}/messages/stream` | Send message (SSE streaming) |
 
@@ -301,7 +308,7 @@ All endpoints are prefixed `/api`. Interactive docs available at `http://localho
 User uploads PDF
        │
        ▼
-Supabase Storage  ←──── original PDF stored here
+Supabase Storage  ←── original PDF stored here
        │
        ▼
 Background Worker
@@ -330,82 +337,20 @@ User asks a question
 
 | Model              | Purpose                   | Size    | Pull command                   |
 | ------------------ | ------------------------- | ------- | ------------------------------ |
-| `gemma3:4b`        | Chat / RAG answers        | ~2.5 GB | `ollama pull gemma3:4b`        |
+| `gemma3:4b`        | Chat / RAG answers        | ~1.3 GB | `ollama pull gemma3:4b`        |
 | `nomic-embed-text` | Text embeddings (768-dim) | ~274 MB | `ollama pull nomic-embed-text` |
 
-**Minimum hardware:** 8 GB RAM (CPU inference). For better speed, use a machine with a dedicated GPU and uncomment the `deploy` section in `docker-compose.yml`.
-
-To swap models, just change `OLLAMA_LLM_MODEL` and/or `OLLAMA_EMBED_MODEL` in `.env` and restart the backend. If you change the embedding model you must reprocess all documents (vectors are model-specific).
-
----
-
-## Environment Variables
-
-| Variable                      | Required | Default                  | Description                                 |
-| ----------------------------- | -------- | ------------------------ | ------------------------------------------- |
-| `DATABASE_URL`                | ✅       | —                        | Supabase Postgres asyncpg connection string |
-| `SUPABASE_URL`                | ✅       | —                        | `https://<ref>.supabase.co`                 |
-| `SUPABASE_SERVICE_ROLE_KEY`   | ✅       | —                        | Service role secret (server-side only)      |
-| `SUPABASE_STORAGE_BUCKET`     |          | `documents`              | Bucket name                                 |
-| `SUPABASE_STORAGE_URL_EXPIRY` |          | `3600`                   | Signed URL TTL in seconds                   |
-| `JWT_SECRET`                  | ✅       | —                        | Random secret for signing JWTs              |
-| `OLLAMA_BASE_URL`             |          | `http://localhost:11434` | Ollama server URL                           |
-| `OLLAMA_LLM_MODEL`            |          | `gemma3:4b`              | Chat model                                  |
-| `OLLAMA_EMBED_MODEL`          |          | `nomic-embed-text`       | Embedding model                             |
-| `OLLAMA_TIMEOUT`              |          | `120`                    | Request timeout in seconds                  |
-| `CHROMA_HOST`                 |          | `localhost`              | ChromaDB host                               |
-| `CHROMA_PORT`                 |          | `8001`                   | ChromaDB port                               |
-| `MAX_FILE_SIZE_MB`            |          | `50`                     | Max PDF upload size                         |
-| `CHUNK_SIZE`                  |          | `900`                    | Approximate tokens per chunk                |
-| `CHUNK_OVERLAP`               |          | `150`                    | Token overlap between chunks                |
-| `TOP_K_CHUNKS`                |          | `5`                      | Chunks retrieved per query                  |
-| `CORS_ORIGINS`                |          | `http://localhost:5173`  | Comma-separated allowed origins             |
-
----
-
-## Development Notes
-
-### Backend hot-reload
-
-```bash
-uvicorn backend.main:app --reload
-```
-
-### Frontend hot-reload
-
-```bash
-cd frontend && npm run dev
-```
-
-The Vite dev server proxies `/api/*` to `http://localhost:8000` automatically.
-
-### Database migrations
-
-Tables are created automatically on startup via SQLAlchemy `create_all`. For schema changes in production, use Alembic:
-
-```bash
-alembic revision --autogenerate -m "description"
-alembic upgrade head
-```
-
-### Re-processing a document
-
-If you change the embedding model, re-trigger processing from the Documents page (click the refresh icon on a document), or via the API:
-
-```bash
-curl -X POST http://localhost:8000/api/documents/{id}/process \
-  -H "Authorization: Bearer <token>"
-```
+Minimum hardware: 8 GB RAM (CPU inference). For GPU, uncomment the `deploy` section in `docker-compose.yml`.
 
 ---
 
 ## Security Notes
 
 - `SUPABASE_SERVICE_ROLE_KEY` bypasses all Row Level Security — **never expose it to the browser**
-- Files are stored in a **private Supabase bucket** — only accessible via time-limited signed URLs
+- Files are stored in a **private bucket** — only accessible via time-limited signed URLs
 - Each user can only see their own documents (enforced at the API layer)
-- JWT tokens expire after 60 minutes; refresh tokens after 7 days
-- Passwords are bcrypt-hashed with a cost factor of 12
+- JWT access tokens expire after 60 min; refresh tokens after 7 days
+- Passwords are bcrypt-hashed (cost factor 12)
 
 ---
 

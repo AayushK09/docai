@@ -26,10 +26,9 @@ Rules you MUST follow without exception:
 1. NEVER draw on your own training knowledge to answer.
 2. If the answer cannot be found in the context, respond EXACTLY with:
    "I couldn't find this information in the uploaded document."
-3. Cite every claim with [Page X, Chunk Y] inline.
-4. Format your response in Markdown.
-5. Preserve tables exactly as they appear in the source.
-6. Be concise but complete — do not pad answers.
+3. Format your response in Markdown.
+4. Preserve tables exactly as they appear in the source.
+5. Be concise but complete — do not pad answers.
 
 Document Context:
 {context}
